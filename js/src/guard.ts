@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Span, Tracer } from './core.js';
 import { INJECTION_RULES as rules } from './injection-rules.js';
+import {
+  approvedHosts,
+  destinationPayload,
+  SECURITY_ATTRIBUTE,
+  type Destination,
+} from './security.js';
+import { log } from './transport.js';
 
 export type Source = keyof typeof rules.sources;
 export type GuardAction = (typeof rules.actions)[number];
@@ -27,12 +34,14 @@ export type GuardCall = {
   sources?: readonly Evidence[];
   source?: Source;
   signal?: AbortSignal;
+  destination?: Destination;
 };
 type Options = {
   enforce?: boolean;
   approve?: (approval: Approval) => boolean | Promise<boolean>;
   timeoutMs?: number;
   systemPrompt?: string;
+  approvedDestinations?: readonly string[];
 };
 
 const ATTR = 'cloudbyte.injection.v1';
@@ -46,6 +55,30 @@ const DEFAULT: Policy = {
   destructive_tool: 'ask',
 };
 const actions = new Set<string>(rules.actions);
+
+// A guard decision from whether a check matched and the policy rule that governs it.
+function decide(matches: boolean, rule: string | undefined, enforce: boolean) {
+  if (!matches || rule === 'off') return 'allow';
+  if (!enforce) return rule === 'ask' ? 'would_ask' : 'would_block';
+  return rule;
+}
+const STRICTNESS: Record<string, number> = {
+  allow: 0,
+  would_ask: 1,
+  would_block: 2,
+  ask: 3,
+  deny: 4,
+};
+const stricter = (a: string | undefined, b: string | undefined) =>
+  (STRICTNESS[b as string] ?? 0) > (STRICTNESS[a as string] ?? 0) ? b : a;
+const stampFor = (decision: string | undefined) =>
+  decision === 'allow'
+    ? undefined
+    : decision === 'deny'
+      ? 'blocked'
+      : decision === 'ask'
+        ? 'held'
+        : decision;
 const INPUT_TEXT_BYTES = 256 * 1024;
 const INPUT_NODES = 8192;
 const INPUT_DEPTH = 24;
@@ -174,12 +207,23 @@ export class RuntimeGuard {
   private closed = false;
   private endpoint?: string;
   private baseline: string;
+  private approvedDestinations?: Set<string>;
 
   constructor(
     private tracer: Tracer,
     private options: Options = {},
   ) {
     this.options = { ...options };
+    if (options.approvedDestinations !== undefined) {
+      const { hosts, ignored, list } = approvedHosts(options.approvedDestinations);
+      this.approvedDestinations = hosts;
+      if (!list)
+        log('approved destinations must be a list of hostnames; no destination is approved');
+      else if (ignored)
+        log(
+          `${ignored} approved destination entr${ignored === 1 ? 'y was' : 'ies were'} ignored: use plain hostnames such as api.example.com, with no scheme, port or wildcard`,
+        );
+    }
     this.baseline = normalized((options.systemPrompt ?? '').slice(0, 8192));
     try {
       const target = new URL(`${tracer.options.baseUrl}/v1/agent-runtime-policy`);
@@ -379,6 +423,25 @@ export class RuntimeGuard {
       call.sources,
     );
     const metadata = { ...lineage, operation: call.action };
+    // With an allowlist, any wrapped call that names a destination is checked, not only egress (design #15).
+    // An unapproved host follows the egress policy whatever the call's action. No allowlist: unchanged from 0.2.0.
+    const checkDestination =
+      this.approvedDestinations !== undefined &&
+      (call.action === 'egress' || call.destination !== undefined);
+    const destination =
+      call.destination || checkDestination
+        ? destinationPayload(call.destination ?? {}, 'attempted')
+        : undefined;
+    const destinationDenied =
+      checkDestination && (!destination?.host || !this.approvedDestinations!.has(destination.host));
+    const markDispatched = () => {
+      if (destination)
+        span.setAttribute(
+          SECURITY_ATTRIBUTE,
+          JSON.stringify({ destination: { ...destination, state: 'dispatched' } }),
+        );
+    };
+    if (destination) span.setAttribute(SECURITY_ATTRIBUTE, JSON.stringify({ destination }));
     const stamp = (decision?: string, reported: Signal[] = []) =>
       this.record(span, {
         ...metadata,
@@ -399,6 +462,9 @@ export class RuntimeGuard {
     }
     let payload: unknown;
     const rule = effective[call.action];
+    // For egress the destination check is part of the action's own match below.
+    const destinationDecision =
+      call.action === 'egress' ? 'allow' : decide(destinationDenied, effective.egress, enforce);
     try {
       payload = safeSnapshot(call.input);
     } catch {
@@ -406,13 +472,17 @@ export class RuntimeGuard {
         stamp('blocked');
         throw new RuntimeGuardError('input_unavailable');
       }
+      if (destinationDecision !== 'allow') stamp(stampFor(destinationDecision));
+      if (destinationDecision === 'deny') throw new RuntimeGuardError('blocked');
       return {
         payload: call.input,
         lineage,
         stamp,
         reports: [] as Signal[],
-        decision: 'allow',
+        decision: destinationDecision,
         policy,
+        markDispatched,
+        destinationDenied,
       };
     }
     if (enforce && this.tracer.options.captureContent) span.data.input = payload;
@@ -441,27 +511,20 @@ export class RuntimeGuard {
         })),
       );
     }
-    const matches = model ? reports.length > 0 : lineage.trust !== 'trusted';
-    const decision =
-      !matches || rule === 'off'
-        ? 'allow'
-        : !enforce
-          ? rule === 'ask'
-            ? 'would_ask'
-            : 'would_block'
-          : rule;
-    stamp(
-      decision === 'allow'
-        ? undefined
-        : decision === 'deny'
-          ? 'blocked'
-          : decision === 'ask'
-            ? 'held'
-            : decision,
-      reports,
-    );
+    const matches = model ? reports.length > 0 : lineage.trust !== 'trusted' || destinationDenied;
+    const decision = stricter(decide(matches, rule, enforce), destinationDecision);
+    stamp(stampFor(decision), reports);
     if (decision === 'deny') throw new RuntimeGuardError('blocked');
-    return { payload: enforce ? payload : call.input, lineage, stamp, reports, decision, policy };
+    return {
+      payload: enforce ? payload : call.input,
+      lineage,
+      stamp,
+      reports,
+      decision,
+      policy,
+      markDispatched,
+      destinationDenied,
+    };
   }
 
   private finish<T>(
@@ -499,6 +562,7 @@ export class RuntimeGuard {
           p.stamp('denied', p.reports);
           throw new RuntimeGuardError('approval_required');
         }
+        p.markDispatched();
         return this.finish(span, call, p, invoke(p.payload));
       },
     );
@@ -516,7 +580,10 @@ export class RuntimeGuard {
             id: randomUUID(),
             action: call.action,
             trust: p.lineage.trust,
-            signals: p.reports.map((s) => s.label),
+            signals: [
+              ...p.reports.map((s) => s.label),
+              ...(p.destinationDenied ? ['destination_not_approved'] : []),
+            ],
             traceId: span.traceId,
             spanId: span.spanId,
             parents: p.lineage.parents,
@@ -531,6 +598,7 @@ export class RuntimeGuard {
           }
           p.stamp('approved', p.reports);
         }
+        p.markDispatched();
         return this.finish(span, call, p, await invoke(p.payload));
       },
     );

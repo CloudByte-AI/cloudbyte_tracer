@@ -1,0 +1,105 @@
+{
+  "secret": "fictional-contract-secret-for-tests",
+  "value": "synthetic subject",
+  "end_user": "9cffe8e60f9b2da26ef4ae69973007983ccc6bf76fd33cf6eaa0c91b278488e6",
+  "session": "22b7ac9ca0e8fe5f023c68a33f23d363214bcc996739f7faa2b4ed4496ee5d2c",
+  "system_prompt": "750598ab332db4c0d67c02cb2c07da2c81bea07c03b7e4a062b26ae5e889bc06",
+  "destinations": [
+    {
+      "action": "egress",
+      "url": "https://Example.com:443/private?query=discard",
+      "host": "example.com",
+      "decision": "allow"
+    },
+    {
+      "action": "egress",
+      "url": "https://other.example/path",
+      "host": "other.example",
+      "decision": "blocked"
+    },
+    {
+      "action": "egress",
+      "url": "https://127.0.0.1/",
+      "decision": "blocked"
+    },
+    {
+      "action": "egress",
+      "url": "https:example.com",
+      "decision": "blocked"
+    },
+    {
+      "action": "model",
+      "url": "https://other.example/v1/chat",
+      "host": "other.example",
+      "decision": "blocked"
+    },
+    {
+      "action": "destructive_tool",
+      "url": "https://other.example/delete",
+      "host": "other.example",
+      "decision": "blocked"
+    },
+    {
+      "action": "credential_read",
+      "url": "https://Example.com/vault",
+      "host": "example.com",
+      "decision": "allow"
+    },
+    {
+      "action": "model",
+      "decision": "allow"
+    }
+  ],
+  "allowlists": [
+    {
+      "name": "a string is one host",
+      "input": "API.example.com",
+      "hosts": [
+        "api.example.com"
+      ],
+      "warns": false
+    },
+    {
+      "name": "plain hosts are normalised",
+      "input": [
+        "Example.com.",
+        "ok.example"
+      ],
+      "hosts": [
+        "example.com",
+        "ok.example"
+      ],
+      "warns": false
+    },
+    {
+      "name": "URLs, ports and wildcards are ignored with a warning",
+      "input": [
+        "https://api.example.com",
+        "api.example.com:443",
+        "*.example.com",
+        "ok.example"
+      ],
+      "hosts": [
+        "ok.example"
+      ],
+      "warns": true
+    },
+    {
+      "name": "a value that is not a list approves nothing and warns",
+      "input": 42,
+      "hosts": [],
+      "warns": true
+    },
+    {
+      "name": "an empty list approves nothing",
+      "input": [],
+      "hosts": [],
+      "warns": false
+    }
+  ],
+  "fingerprint_errors": {
+    "short_secret": "too-short",
+    "lone_surrogate_value": "a\ud800b",
+    "lone_surrogate_end_user": "cb0a0c360a47fe17513e0c56abc9b14e2d666481bb07dbb255acdbbeb910022b"
+  }
+}

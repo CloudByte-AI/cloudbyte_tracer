@@ -1,6 +1,8 @@
 export { version } from './version.js';
 export { Tracer, Span } from './core.js';
 export { RuntimeGuard, RuntimeGuardError } from './guard.js';
+export { securityRunAttributes, securityToolAttributes } from './security.js';
+export type { Destination } from './security.js';
 export type { Approval, Evidence, GuardAction, GuardCall, Source } from './guard.js';
 export type {
   Kind,

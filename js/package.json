@@ -1,6 +1,6 @@
 {
   "name": "cloudbyte-tracer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "CloudByte agent observability tracing",
   "license": "Apache-2.0",
   "keywords": [

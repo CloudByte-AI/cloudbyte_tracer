@@ -42,6 +42,8 @@ await tracer.shutdown();
 - [Auto-capture](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/auto-capture.md)
 - [Configuration and limits](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/configuration.md)
 - [Privacy and redaction](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/privacy-and-redaction.md)
+- [Runtime guard](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/runtime-guard.md)
+- [Agent security metadata](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/agent-security.md)
 - [Troubleshooting](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/docs/troubleshooting.md)
 - [Development, tests and releases](https://github.com/CloudByte-AI/cloudbyte_tracer/blob/main/CONTRIBUTING.md)
 

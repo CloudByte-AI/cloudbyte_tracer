@@ -1,5 +1,7 @@
 # Runtime guard
 
+SDK 0.3.0 adds optional destination metadata and an application-owned destination allowlist. When the allowlist is set, any wrapped call that names a destination is checked against it, and an unlisted host follows the egress policy whatever the call's action. [Agent security metadata](agent-security.md)
+
 RuntimeGuard 0.2.0 can check an explicitly wrapped model or tool call before invoking the supplied callback. The SDK begins in Observe mode. Set `enforce=True` in Python or `{ enforce: true }` in Node, and set the deployed agent's policy to Enforce to allow it to stop an action. Auto-capture continues to trace without intercepting calls.
 
 At startup, call `guard.refresh()` in Python or `await guard.refresh()` in Node before taking traffic if enforcement must be immediately available. Reuse a guard for the life of its tracer. Background refresh runs about every 20 seconds with jitter, backs off after failure, and honours `Retry-After`. A transient network error, HTTP 408, 429, or 5xx lets the guard use the last valid policy for up to 30 seconds after its original expiry. A rejected key (401 or 403) clears the cache as soon as the refresh sees it. In enforcement, the guard stops a wrapped call with `policy_unavailable` when no usable policy exists. Call `guard.close()` with the tracer at shutdown.
