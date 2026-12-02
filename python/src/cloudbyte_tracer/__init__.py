@@ -1,7 +1,9 @@
 """CloudByte tracing. Core has no runtime dependencies."""
 from ._version import SDK_VERSION as __version__
+from .security import security_run_attributes, security_tool_attributes
 from .core import Tracer, Span
 from .context import bind_context
+from .guard import Evidence, GuardResult, RuntimeGuard, RuntimeGuardError
 _default = None
 
 def init(api_key=None, base_url=None, **options):
@@ -41,4 +43,6 @@ def shutdown():
     if _default is not None:
         _default.shutdown()
 
-__all__ = ["Tracer", "Span", "init", "get_tracer", "trace", "flush", "shutdown", "bind_context"]
+__all__ = ["Tracer", "Span", "init", "get_tracer", "trace", "flush", "shutdown", "bind_context",
+           "Evidence", "GuardResult", "RuntimeGuard", "RuntimeGuardError",
+           "security_run_attributes", "security_tool_attributes"]

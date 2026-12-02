@@ -42,6 +42,8 @@ await tracer.shutdown();
 - [Auto-capture](docs/auto-capture.md)
 - [Configuration and limits](docs/configuration.md)
 - [Privacy and redaction](docs/privacy-and-redaction.md)
+- [Runtime guard](docs/runtime-guard.md)
+- [Agent security metadata](docs/agent-security.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Development, tests and releases](CONTRIBUTING.md)
 
