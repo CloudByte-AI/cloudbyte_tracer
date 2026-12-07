@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, functools, inspect
+import difflib, os, functools, inspect
 from typing import Optional
 from .transport import Transport, _log, _never_raises, _text, _clamp, _clean_attributes, _attribute_value, _now, _KINDS, _STATUSES
 import uuid, numbers
@@ -150,6 +150,21 @@ class Span:
 
 
 
+_TRACER_OPTIONS = ("api_key", "base_url", "capture_content", "redact", "service_name", "auto_capture", "debug",
+                   "tracer_provider", "flush_interval", "max_batch", "timeout", "retry_delays")
+_AUTO_CAPTURE_OWNED = ("auto-capture unavailable: another tracer in this process already owns it; "
+                       "this tracer traces manually only")
+
+
+def _unknown_options_message(names) -> str:
+    """The stderr line for misspelled keyword arguments, naming each one and the closest known option."""
+    described = []
+    for name in sorted(names):
+        close = difflib.get_close_matches(name, _TRACER_OPTIONS, n=1)
+        described.append("%r (did you mean %r?)" % (name, close[0]) if close else repr(name))
+    return "tracing disabled: unknown option%s %s" % ("s" if len(described) > 1 else "", ", ".join(described))
+
+
 class Tracer(Transport):
     """Manual tracer; optional OpenInference integrations use the same bounded sender."""
     def __init__(self, api_key=None, base_url=None, *, capture_content=None, redact=None,
@@ -163,20 +178,36 @@ class Tracer(Transport):
         missing = not isinstance(key, str) or not key.strip()
         if capture_content is None:
             capture_content = os.getenv("CLOUDBYTE_CAPTURE_CONTENT", "true").lower() not in ("0", "false", "no", "off")
-        try:
-            super().__init__(key if not missing else "disabled", base_url or os.getenv("CLOUDBYTE_BASE_URL", "https://api.cloudbyte.ai"), capture_content=capture_content, **options)
-        except Exception:
+        problem = None  # the stderr line for an invalid configuration, naming the option at fault
+        unknown = [name for name in options if name not in _TRACER_OPTIONS]
+        if unknown:
+            problem = _unknown_options_message(unknown)
+        else:
+            try:
+                super().__init__(key if not missing else "disabled", base_url or os.getenv("CLOUDBYTE_BASE_URL", "https://api.cloudbyte.ai"), capture_content=capture_content, **options)
+            except ValueError as exc:  # Transport's messages name the option and never echo a URL or key
+                problem = "tracing disabled: invalid configuration: %s" % exc
+            except Exception:
+                problem = "tracing disabled: invalid configuration"
+        if problem is not None:
             super().__init__("disabled", "https://api.cloudbyte.ai", capture_content=False)
-            disabled = True
-        if missing or disabled:
+            self._disabled = True
+            _log(problem)
+        elif missing or disabled:
             self._disabled = True
             _log("tracing disabled (missing key or disabled configuration)")
         elif auto_capture or tracer_provider is not None:
             try:
-                from .otel.instrument import Bridge
-                self._bridge = Bridge(self, auto_capture, tracer_provider)
+                from .otel.instrument import Bridge, AutoCaptureOwned
             except Exception:
                 _log("auto-capture unavailable; check optional dependencies")
+            else:
+                try:
+                    self._bridge = Bridge(self, auto_capture, tracer_provider)
+                except AutoCaptureOwned:
+                    _log(_AUTO_CAPTURE_OWNED)
+                except Exception:
+                    _log("auto-capture unavailable; check optional dependencies")
 
     def _encode(self, span):
         return encode(span, self._capture_content, self._redact, self._service_name)

@@ -15,11 +15,16 @@ INTEGRATIONS = {"openai": ("openinference.instrumentation.openai", "OpenAIInstru
                 "langchain": ("openinference.instrumentation.langchain", "LangChainInstrumentor")}
 _active_bridge = None
 
+
+class AutoCaptureOwned(RuntimeError):
+    """Another tracer in this process already owns auto-capture; only one may."""
+
+
 class Bridge:
     def __init__(self, owner, integrations, provider=None):
         global _active_bridge
         if _active_bridge is not None:
-            raise RuntimeError("one auto-capture tracer per process")
+            raise AutoCaptureOwned("one auto-capture tracer per process")
         self.owner = owner
         self.owns_provider = provider is None
         self.provider = provider if provider is not None else TracerProvider(resource=Resource.create({"service.name": owner._service_name or "cloudbyte-agent"}), shutdown_on_exit=False)

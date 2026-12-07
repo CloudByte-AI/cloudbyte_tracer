@@ -154,6 +154,28 @@ def _server_message(payload: bytes) -> str:
     return payload.decode("utf-8", "replace")[:200]
 
 
+def _rejection_field(item, field: str) -> str:
+    """One field of a server rejection entry as short text ("?" when missing)."""
+    value = item.get(field) if isinstance(item, dict) else None
+    return "?" if value is None else _text(value)[:200]
+
+
+def _rejection_summary(rejected: list, batch_size: int, debug: bool) -> str:
+    """The one line printed for every batch in which the server rejected spans."""
+    return "server rejected %d of %d span(s) in a batch (first: %s)%s" % (
+        len(rejected), batch_size, _rejection_field(rejected[0], "error"),
+        "" if debug else "; turn on debug to list each")
+
+
+def _option(name: str, convert, value):
+    """``convert(value)``, or a ValueError naming the option, so a bad value is reported by its option name."""
+    try:
+        return convert(value)
+    except Exception:
+        raise ValueError("%s must be %s, got a value of type %s" % (
+            name, "a list of numbers" if name == "retry_delays" else "a number", type(value).__name__)) from None
+
+
 def _retry_after(headers) -> float:
     """Seconds to wait after a 429: the Retry-After header (whole seconds) capped at _MAX_RETRY_AFTER, else the default."""
     try:
@@ -174,7 +196,8 @@ class Transport:
     queue every ``flush_interval`` seconds, or as soon as ``max_batch`` spans (at most 500) are waiting; a batch
     is also cut at about 4 MB, and an input or output over 64 KB is sent cut (the server flags it truncated).
     A 5xx response or a connection error is retried after each of ``retry_delays`` seconds, then the batch
-    is dropped; a 4xx response is not retried. Both are reported on stderr.
+    is dropped; a 3xx (redirects are never followed) or 4xx response is not retried. Both are reported on stderr,
+    as is every batch in which the server rejected individual spans (one line per batch; one per span with debug).
     A 429 (rate limit) waits for the Retry-After header (at most 60 seconds, 5 if it is missing or invalid)
     instead of the next retry delay, and uses one retry. A 403 (the agent is disabled, or Agent Observability is
     off for the organization) is reported once; the tracer then drops every further span.
@@ -190,9 +213,14 @@ class Transport:
             raise ValueError("api_key must be a non-empty string")
         if not isinstance(base_url, str):
             raise ValueError("base_url must be an http:// or https:// URL")
-        parts = urllib.parse.urlsplit(base_url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError("base_url must be an http:// or https:// URL, got %r" % base_url)
+        try:
+            parts = urllib.parse.urlsplit(base_url)
+            valid_url = parts.scheme in ("http", "https") and bool(parts.netloc)
+        except ValueError:
+            valid_url = False
+        if not valid_url:
+            # The URL is not echoed: a malformed one may still carry credentials.
+            raise ValueError("base_url must be an http:// or https:// URL")
 
         if parts.username or parts.password or parts.query or parts.fragment:
             raise ValueError("base_url cannot contain credentials, query or fragment")
@@ -200,10 +228,11 @@ class Transport:
         self._base_url = base_url.rstrip("/")
         self._endpoint = self._base_url + _PATH
         self._capture_content = bool(capture_content)
-        self._flush_interval = max(0.0, float(flush_interval))
-        self._max_batch = max(1, min(int(max_batch), _MAX_SPANS_PER_REQUEST))
-        self._timeout = float(timeout)
-        self._retry_delays = tuple(max(0.0, float(delay)) for delay in retry_delays)
+        self._flush_interval = max(0.0, _option("flush_interval", float, flush_interval))
+        self._max_batch = max(1, min(_option("max_batch", int, max_batch), _MAX_SPANS_PER_REQUEST))
+        self._timeout = _option("timeout", float, timeout)
+        self._retry_delays = _option("retry_delays", lambda delays: tuple(max(0.0, float(d)) for d in delays),
+                                     retry_delays)
 
         self._current = contextvars.ContextVar("cloudbyte_current_span_%x" % id(self), default=None)
         # Two lanes of (json text, span name, span id, ticket): root end copies, sent first, and everything else in
@@ -401,6 +430,8 @@ class Transport:
                 return True, "", None
             if err.code >= 500:
                 return False, "HTTP %d: %s" % (err.code, message), None
+            if 300 <= err.code < 400:
+                message = "redirects are not followed; set the base URL to the final address"
             _log("server refused %d span(s) (HTTP %d, not retried): %s" % (len(batch), err.code, message))
             return True, "", None
         except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
@@ -417,11 +448,16 @@ class Transport:
         _log("%s; not sending further spans" % message)
 
     def _log_rejections(self, payload: bytes, batch: list) -> None:
-        if not self._debug:
-            return
+        """One stderr line per batch with rejected spans, always; with ``debug``, one more line per rejected span.
+        Only the server's reason and the batch index are printed, never span content."""
         try:
-            rejected = json.loads(payload).get("rejected") or []
-            for item in rejected:
-                _log("server rejected span at batch index %s" % item.get("index"))
+            rejected = json.loads(payload).get("rejected")
+            if not isinstance(rejected, list) or not rejected:
+                return
+            _log(_rejection_summary(rejected, len(batch), debug=getattr(self, "_debug", False)))
+            if getattr(self, "_debug", False):
+                for item in rejected:
+                    _log("server rejected span at batch index %s: %s" % (
+                        _rejection_field(item, "index"), _rejection_field(item, "error")))
         except Exception:
             pass
