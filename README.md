@@ -37,14 +37,17 @@ await tracer.shutdown();
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
-- [Manual tracing](docs/manual-tracing.md)
-- [Auto-capture](docs/auto-capture.md)
-- [Configuration and limits](docs/configuration.md)
+Full documentation: [docs/README.md](docs/README.md).
+
+- [Installation](docs/installation.md) and [Getting started](docs/getting-started.md)
+- [Concepts](docs/concepts.md)
+- [Manual tracing](docs/manual-tracing.md) and [Auto-capture](docs/auto-capture.md)
+- [Configuration](docs/configuration.md) and [Delivery and shutdown](docs/delivery-and-shutdown.md)
 - [Privacy and redaction](docs/privacy-and-redaction.md)
-- [Runtime guard](docs/runtime-guard.md)
-- [Agent security metadata](docs/agent-security.md)
-- [Troubleshooting](docs/troubleshooting.md)
+- [Runtime guard](docs/runtime-guard.md) and [Agent security metadata](docs/agent-security.md)
+- Integrations: [OpenAI](docs/integrations/openai.md), [Anthropic](docs/integrations/anthropic.md), [LangChain and LangGraph](docs/integrations/langchain-langgraph.md), [Web servers](docs/integrations/web-servers.md), [Serverless and jobs](docs/integrations/serverless-and-jobs.md), [OpenTelemetry](docs/integrations/opentelemetry.md)
+- Reference: [Python API](docs/reference/python-api.md), [Node.js API](docs/reference/node-api.md), [Span attributes](docs/reference/span-attributes.md), [HTTP API](docs/reference/http-api.md)
+- [Troubleshooting](docs/troubleshooting.md) and [Changelog](docs/changelog.md)
 - [Development, tests and releases](CONTRIBUTING.md)
 
 All provider examples use mocked responses by default and require no provider keys. Set CLOUDBYTE_DISABLED=true for completely offline execution. With a CloudByte key configured, they send traces to your selected endpoint.

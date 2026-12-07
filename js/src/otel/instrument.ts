@@ -21,6 +21,8 @@ const integrations: Record<string, [string, string, string]> = {
   ],
 };
 let active: Bridge | undefined;
+/** Another tracer in this process already owns auto-capture; only one may. */
+export class AutoCaptureOwnedError extends Error {}
 export class Bridge {
   readonly provider: any;
   readonly tracer: any;
@@ -29,7 +31,7 @@ export class Bridge {
   private instruments: any[] = [];
   private ownsProvider: boolean;
   constructor(private owner: Tracer) {
-    if (active) throw Error('Only one auto-capture tracer per process');
+    if (active) throw new AutoCaptureOwnedError('Only one auto-capture tracer per process');
     this.api = requireOptional('@opentelemetry/api');
     const { AsyncLocalStorageContextManager } = requireOptional(
       '@opentelemetry/context-async-hooks',

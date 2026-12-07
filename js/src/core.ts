@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { activeSpan } from './context.js';
 import { Transport, log } from './transport.js';
 import { clampText, text } from './limits.js';
-import { Bridge } from './otel/instrument.js';
+import { AutoCaptureOwnedError, Bridge } from './otel/instrument.js';
 import type { Status, TracerOptions, SpanOptions, WireSpan } from './types.js';
 export class Span {
   data: WireSpan;
@@ -54,7 +54,19 @@ export class Span {
   }
   setAttribute(key: string, value: unknown) {
     try {
-      (this.data.attributes ??= {})[text(key)] = typeof value === 'object' ? text(value) : value;
+      let stored = value;
+      if (typeof value === 'object' && value !== null) {
+        stored = text(value);
+        // A plain object would arrive as "[object Object]": drop it and say so, rather than store junk.
+        if (stored === '<unprintable>' || /^\[object [^\]]*\]$/.test(stored as string)) {
+          log(
+            `ignoring attribute '${text(key)}' on span '${this.data.name}': ` +
+              'objects cannot be stored as attribute values; serialise it first, for example with JSON.stringify',
+          );
+          return;
+        }
+      } else if (value === null) stored = text(value);
+      (this.data.attributes ??= {})[text(key)] = stored;
     } catch {}
   }
   setStatus(status: Status) {
@@ -105,19 +117,30 @@ export class Tracer {
       invalid = true;
     }
     this.transport = new Transport(this.options);
-    if (
+    if (invalid) {
+      // Names the option without echoing the URL, which may carry credentials.
+      this.transport.disabled = true;
+      log(
+        'tracing disabled: invalid configuration: baseUrl must be an http:// or https:// URL ' +
+          'without credentials, query or fragment',
+      );
+    } else if (
       !this.options.apiKey?.trim() ||
       options.disabled ||
-      truth(process.env.CLOUDBYTE_DISABLED) ||
-      invalid
+      truth(process.env.CLOUDBYTE_DISABLED)
     ) {
       this.transport.disabled = true;
       log('tracing disabled (missing key or disabled configuration)');
     } else if (options.autoCapture || options.tracerProvider) {
       try {
         this.bridge = new Bridge(this);
-      } catch {
-        log('auto-capture unavailable; check optional dependencies');
+      } catch (error) {
+        log(
+          error instanceof AutoCaptureOwnedError
+            ? 'auto-capture unavailable: another tracer in this process already owns it; ' +
+                'this tracer traces manually only'
+            : 'auto-capture unavailable; check optional dependencies',
+        );
       }
     }
     process.on('beforeExit', this.beforeExit);
